@@ -2,6 +2,7 @@
 #include <string>
 #include <cmath>
 #include <algorithm>
+#include <limits>
 #include "core/constants.hpp"
 #include "core/types.hpp"
 #include "thermo/statSum.hpp"
@@ -76,61 +77,78 @@ Eigen::MatrixXd EquilibriumSystem::compute_jacobian(const Eigen::VectorXd& x,
 }
 
 //NewtonSolver
-bool NewtonSolver::check_convergence(const Eigen::VectorXd& residuals,
-                                     const Eigen::VectorXd& step,
-                                     const size_t& iter) const {
-  if (residuals.norm() < options.residual_tolerance 
-   || step.norm()      < options.step_tolerance 
-   || iter             >= options.max_iter) { return true; }
-  return false;
-}
-
 SolverResult NewtonSolver::solve(const EquilibriumSystem& system,
                                  const Eigen::VectorXd& initial_guess) {
-  Eigen::VectorXd dx;
-  Eigen::VectorXd residuals;
-  int n = system.system_size();
+  const int n = system.system_size();
+  const double scale = system.get_params().pressure / (K * system.get_params().temperature);
+  if (!(scale > 0) || !std::isfinite(scale))
+    throw std::invalid_argument("Invalid pressure or temperature");
+  if (initial_guess.size() != n || !initial_guess.allFinite())
+    throw std::invalid_argument("Invalid Newton initial guess");
+
   Eigen::VectorXd x = initial_guess;
   Eigen::VectorXd concentrations;
-  int iter = 0;
-  do {
+  Eigen::VectorXd residuals;
+  SolverResult res;
+  for (size_t iter = 0; ; ++iter) {
+    // All returned quantities refer to this same iterate.
     concentrations = system.compute_concentrations(x.head(n - 1));
-    residuals = system.compute_residuals(x, concentrations);
-    Eigen::MatrixXd jacobian = system.compute_jacobian(x, concentrations);
-    dx = jacobian.partialPivLu().solve(residuals);
-    if(dx(n - 1) > 2.0) {dx(n - 1) = 2.0;}
-    if(dx(n - 1) < -2.0) {dx(n - 1) = -2.0;}
-    bool find_step = false;
-    double lambda = 1;
-    for(size_t i = 0; i < 1000; ++i){
-      Eigen::VectorXd x_test = x - lambda * dx;
-      Eigen::VectorXd conc_test = system.compute_concentrations(x_test.head(n - 1));
-      Eigen::VectorXd res_test = system.compute_residuals(x_test, conc_test);
-      if(ArmijosCond(x_test, residuals, res_test, lambda)){
-        find_step = true;
-        x = x_test;
+    residuals = system.compute_residuals(x, concentrations) / scale;
+    res.iterations = static_cast<int>(iter);
+    res.final_residual = residuals.norm();
+    if (!concentrations.allFinite() || !residuals.allFinite() ||
+        !std::isfinite(res.final_residual)) {
+      res.err_msg = "Non-finite concentrations or residuals";
+      break;
+    }
+    if (res.final_residual <= options.residual_tolerance) {
+      res.success = true;
+      break;
+    }
+    if (iter >= options.max_iter) {
+      res.err_msg = "Maximum Newton iterations reached";
+      break;
+    }
+    const Eigen::MatrixXd jacobian = system.compute_jacobian(x, concentrations) / scale;
+    if (!jacobian.allFinite()) {
+      res.err_msg = "Non-finite Jacobian";
+      break;
+    }
+    Eigen::VectorXd dx = jacobian.partialPivLu().solve(residuals);
+    if (!dx.allFinite()) {
+      res.err_msg = "Non-finite Newton step";
+      break;
+    }
+    dx(n - 1) = std::clamp(dx(n - 1), -2.0, 2.0);
+    bool accepted = false;
+    double lambda = 1.0;
+    for (size_t i = 0; i < 80; ++i, lambda *= 0.5) {
+      const Eigen::VectorXd trial = x - lambda * dx;
+      if (!trial.allFinite()) continue;
+      const Eigen::VectorXd trial_conc = system.compute_concentrations(trial.head(n - 1));
+      const Eigen::VectorXd trial_res = system.compute_residuals(trial, trial_conc) / scale;
+      if (trial_conc.allFinite() && trial_res.allFinite() &&
+          trial_res.norm() <= (1.0 - 1e-4 * lambda) * res.final_residual) {
+        if ((trial - x).norm() <= options.step_tolerance &&
+            trial_res.norm() > options.residual_tolerance) {
+          res.err_msg = "Newton stagnated before residual convergence";
+          break;
+        }
+        x = trial;
+        accepted = true;
         break;
-      } else {
-        lambda *= 0.1;
       }
     }
-    if(!find_step && !check_convergence(residuals, dx, iter)){throw std::runtime_error("Convergence error: unstable solution");}
-    ++iter;
-  } while(!check_convergence(residuals, dx, iter));
+    if (!accepted) {
+      if (res.err_msg.empty()) res.err_msg = "Newton line search failed";
+      break;
+    }
+  }
 
-  SolverResult res;
-  res.iterations = iter;
-  if (iter < options.max_iter) { res.success = true; }
-  res.final_residual = residuals.norm();
   res.concentrations = concentrations;
   res.chemical_potentials = x.head(n - 1);
   res.log_total_density = x(n - 1);
   return res;
-}
-
-bool NewtonSolver::ArmijosCond(const Eigen::VectorXd& x_test, const Eigen::VectorXd& residuals, const Eigen::VectorXd& res_test, const double& lambda){
-  static double alpha = 1e-2;
-  return res_test.norm() <= (1 - lambda * alpha) * residuals.norm();
 }
 
 //InitialGuessFinder
@@ -206,6 +224,10 @@ EquilibriumCalculator::EquilibriumCalculator(const Mixture& mixture)
 //EquilibriumCalculator
 
 std::vector<SolverResult> EquilibriumCalculator::calculate(const SolverParameters& params) {
+  if (params.temperature.empty() || params.max_iter <= 0 ||
+      !std::isfinite(params.residual_tolerance) || params.residual_tolerance <= 0 ||
+      !std::isfinite(params.step_tolerance) || params.step_tolerance <= 0)
+    throw std::invalid_argument("Invalid solver parameters");
   std::vector<SolverResult> results;
   MixtureParameters mix_params;
   mix_params.pressure = params.pressure;
@@ -213,6 +235,9 @@ std::vector<SolverResult> EquilibriumCalculator::calculate(const SolverParameter
   for (double T : params.temperature){
     double prev_T = this->statsum_cache.get_cached_temperature();
     mix_params.temperature = T;
+    mix_params.validate();
+    if (mix_params.initial_mole_fractions.size() != static_cast<Eigen::Index>(mixture.get_components().size()))
+      throw std::invalid_argument("Composition size does not match components");
     this->statsum_cache.update(T);
     EquilibriumSystem system(this->mixture, this->statsum_cache, mix_params);
 
@@ -220,7 +245,7 @@ std::vector<SolverResult> EquilibriumCalculator::calculate(const SolverParameter
     solver.set_options(params);
     
     Eigen::VectorXd initial_guess = Eigen::VectorXd::Zero(system.get_Ne() + 1);
-    if(prev_T != 0.0 && (prev_T - T) <= 1000) {
+    if(!results.empty() && results.back().success && std::abs(prev_T - T) <= 1000) {
       initial_guess.head(system.get_Ne()) = results[(results.size() - 1)].chemical_potentials;
       initial_guess(system.get_Ne()) = results[(results.size() - 1)].log_total_density;
     } else {
@@ -230,7 +255,10 @@ std::vector<SolverResult> EquilibriumCalculator::calculate(const SolverParameter
   /*results.concentrations = EquilibriumUtils::potentials_to_concentrations(results.chemical_potentials,
                                                                          this->statsum_cache.get_lnZ(),
                                                                          mixture.get_stoichiometry());*/
-    result.mole_fractions = EquilibriumUtils::concentrations_to_mole_fractions(result.concentrations, result.total_density());
+    if (result.success)
+      result.mole_fractions = EquilibriumUtils::concentrations_to_mole_fractions(result.concentrations, result.total_density());
+    else
+      result.mole_fractions = Eigen::VectorXd::Constant(result.concentrations.size(), std::numeric_limits<double>::quiet_NaN());
     results.push_back(std::move(result));
   }
   return std::move(results);
