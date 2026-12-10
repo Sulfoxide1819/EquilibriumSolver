@@ -14,11 +14,12 @@ struct MixtureParameters {
   Eigen::VectorXd initial_mole_fractions;
 
   void validate() const {
-    if (pressure <= 0) throw std::invalid_argument("Pressure must be positive");
-    if (temperature <= 0) throw std::invalid_argument("Temperature must be positive");
+    if (!std::isfinite(pressure) || pressure <= 0) throw std::invalid_argument("Pressure must be positive");
+    if (!std::isfinite(temperature) || temperature <= 0) throw std::invalid_argument("Temperature must be positive");
     if (initial_mole_fractions.size() == 0)
         throw std::invalid_argument("Initial mole fractions must be provided");
-    if (std::abs(initial_mole_fractions.sum() - 1.0) > 1e-10)
+    if (!initial_mole_fractions.allFinite() || (initial_mole_fractions.array() < 0).any() ||
+        std::abs(initial_mole_fractions.sum() - 1.0) > 1e-10)
         throw std::invalid_argument("Initial mole fractions must sum to 1");
   }
 
@@ -40,7 +41,7 @@ struct SolverParameters {
   Eigen::VectorXd initial_mole_fractions;
   std::vector<double> temperature;
   int max_iter = 100;
-  double residual_tolerance = 1e+10;
+  double residual_tolerance = 1e-10; // norm of residual divided by p/(k_B T)
   double step_tolerance = 1e-10;
 };
 
@@ -53,7 +54,7 @@ struct SolverResult {
   Eigen::VectorXd mole_fractions;
   Eigen::VectorXd concentrations;
   Eigen::VectorXd chemical_potentials;
-  double log_total_density;
+  double log_total_density = 0.0; // log(N_initial / V), not log(total_density())
 
   double total_density() const { return /*std::exp(log_total_density);*/ concentrations.sum(); }
   double total_pressure(double T) const { return concentrations.sum() * K * T; }
@@ -121,7 +122,7 @@ class NewtonSolver {
 public:
   struct Options {
     size_t max_iter = 1e2;
-    double residual_tolerance = 1e+10;
+    double residual_tolerance = 1e-10; // dimensionless
     double step_tolerance = 1e-12;
   };
   void set_options(const Options& opt){ this->options = opt;}
@@ -138,13 +139,6 @@ public:
 private:
   NewtonSolver::Options options;
 
-  bool check_convergence(const Eigen::VectorXd& residuals,
-                         const Eigen::VectorXd& step,
-			 const size_t& iter) const;
-  bool ArmijosCond(const Eigen::VectorXd& x_test,
-                   const Eigen::VectorXd& residuals,
-                   const Eigen::VectorXd& res_test,
-                   const double& lambda);
 
 };
 
