@@ -20,7 +20,7 @@ void StatSumCache::update(double temperature){
   Eigen::VectorXd statsums(this->mixture.get_components().size());
   int k = 0;
   for (const auto& comp : this->mixture.get_components()) {
-    statsums(k) = std::log(StatSum::total(comp, temperature));
+    statsums(k) = StatSum::log_total(comp, temperature);
     k++;
   }
   this->lnZ_ = statsums;
