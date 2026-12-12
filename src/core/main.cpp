@@ -2,7 +2,8 @@
 #include <fstream>
 #include <vector>
 #include <iomanip>
-#include <fstream>
+#include <algorithm>
+#include <limits>
 #include <filesystem>
 #include <Eigen/Dense>
 #include "core/constants.hpp"
@@ -17,7 +18,7 @@ using namespace std;
 
 int main(int argc, char* argv[]) {
   try {
-    if(argc == 0) throw std::runtime_error("First argument must be configuration file");
+    if(argc < 2) throw std::runtime_error("First argument must be configuration file");
     ifstream config_file(argv[1]);
     nlohmann::json config = nlohmann::json::parse(config_file);
     Read read(config);
@@ -27,9 +28,31 @@ int main(int argc, char* argv[]) {
 
     ifstream f("../data/molecules.json");
     nlohmann::json data = nlohmann::json::parse(f);
-    nlohmann::json data_thermo = nlohmann::json::parse(ifstream("../data/gibbs_entalpy.json"));
     for(auto& comp : components){
         MixtureBuild::pull_properties(data, comp);
+    }
+    // Optional per-species truncation of the electronic spectrum.
+    // The energy zero and all other thermodynamic parameters are unchanged.
+    if (config.contains("electronic_levels")) {
+      const auto& selections = config.at("electronic_levels");
+      if (!selections.is_object())
+        throw runtime_error("'electronic_levels' must be an object");
+      for (const auto& entry : selections.items()) {
+        auto it = std::find_if(components.begin(), components.end(),
+          [&](const Component& comp) { return comp.name == entry.key(); });
+        if (it == components.end())
+          throw runtime_error("Unknown component in electronic_levels: " + entry.key());
+        if (!entry.value().is_number_integer())
+          throw runtime_error("Electronic level count must be an integer: " + entry.key());
+        const auto count = entry.value().get<long long>();
+        if (count < 1 || static_cast<unsigned long long>(count) > it->energy_levels.size())
+          throw runtime_error("Electronic level count outside available spectrum: " + entry.key());
+        std::stable_sort(it->energy_levels.begin(), it->energy_levels.end(),
+          [](const Component::EnergyLevel& a, const Component::EnergyLevel& b) {
+            return a.energy < b.energy;
+          });
+        it->energy_levels.resize(static_cast<size_t>(count));
+      }
     }
     vector<Element> elements = MixtureBuild::get_elements(data, components);
     for(auto& el : elements) {
@@ -42,9 +65,9 @@ int main(int argc, char* argv[]) {
 
     
     
-    params.max_iter = 1e4;
-    params.residual_tolerance = 1e+11;
-    params.step_tolerance = 1e-16;
+    params.max_iter = config.value("max_iter", 1000);
+    params.residual_tolerance = config.value("residual_tolerance", 1e-10);
+    params.step_tolerance = config.value("step_tolerance", 1e-13);
 
 //OUTPUT
     vector<SolverResult> results = calculator.calculate(params);
@@ -56,6 +79,7 @@ int main(int argc, char* argv[]) {
       throw runtime_error("Cannot open file for writing!");
     }
 
+    outfile << setprecision(std::numeric_limits<double>::max_digits10);
     outfile << "T";
     size_t size = components.size();
     for(size_t i = 0; i < size; ++i){
@@ -63,13 +87,31 @@ int main(int argc, char* argv[]) {
     }
     outfile << endl;
 
+    filesystem::path diagnostics_path(argv[1]);
+    diagnostics_path.replace_extension(".diagnostics.csv");
+    ofstream diagnostics(diagnostics_path);
+    if (!diagnostics) throw runtime_error("Cannot open diagnostics file");
+    diagnostics << setprecision(std::numeric_limits<double>::max_digits10)
+                << "T,success,iterations,normalized_residual";
+    for (const auto& comp : components) diagnostics << ",lnZ_" << comp.name;
+    diagnostics << '\n';
+    bool all_success = true;
     size_t k = 0;
-    for(SolverResult res : results){
+    for(const SolverResult& res : results){
       outfile << params.temperature[k];
       for(size_t i = 0; i < size; ++i){
         outfile << "," << res.mole_fractions(i);
       }
-      outfile << endl;
+      outfile << '\n';
+      diagnostics << params.temperature[k] << ',' << res.success << ','
+                  << res.iterations << ',' << res.final_residual;
+      for (const auto& comp : components)
+        diagnostics << ',' << StatSum::log_total(comp, params.temperature[k]);
+      diagnostics << '\n';
+      if (!res.success) {
+        all_success = false;
+        cerr << "T=" << params.temperature[k] << " K: " << res.err_msg << '\n';
+      }
       ++k;
     }
     outfile.close();
@@ -90,7 +132,7 @@ int main(int argc, char* argv[]) {
       cout << "  Error: " << result.err_msg << "\n";
     }
     cout << "  Iterations: " << result.iterations << "\n";
-    cout << "  Final residual: " << result.final_residual << "\n";
+    cout << "  Final normalized residual: " << result.final_residual << "\n";
     cout << "  Total density: " << result.total_density() << " particles/m^3\n";
     cout << "\nEquilibrium composition:\n";
        
@@ -107,7 +149,7 @@ int main(int argc, char* argv[]) {
    /* for(auto res : results){
       cout << res.iterations << "\n";
     }*/
-        
+    if (!all_success) return 2;
   } catch (const exception& e) {
     cerr << "Error: " << e.what() << endl;
     return 1;
