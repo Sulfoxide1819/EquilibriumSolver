@@ -1,0 +1,16 @@
+{
+  "components": [
+    "N",
+    "N2"
+  ],
+  "temperature": "1500:8000:100",
+  "pressure": 101325,
+  "initial_mole_fractions": [
+    0,
+    1
+  ],
+  "electronic_levels": {},
+  "vibrational_anharmonicity_cm1": {
+    "N2": 14.1351
+  }
+}
