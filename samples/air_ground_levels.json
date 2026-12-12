@@ -1,0 +1,33 @@
+{
+  "components": [
+    "N",
+    "O",
+    "N2",
+    "O2",
+    "NO"
+  ],
+  "temperature": [
+    300,
+    1000,
+    2000,
+    3000,
+    4000,
+    5000,
+    6000,
+    8000
+  ],
+  "pressure": 101325,
+  "initial_mole_fractions": [
+    0,
+    0,
+    0.8,
+    0.2,
+    0
+  ],
+  "electronic_levels": {
+    "N": 1,
+    "O": 1,
+    "O2": 1,
+    "NO": 1
+  }
+}
