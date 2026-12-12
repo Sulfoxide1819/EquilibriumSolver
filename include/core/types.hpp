@@ -27,8 +27,8 @@ struct Component {
   double rotational_const = 0;// []
   int symmetry_factor = 1;
   
-  bool is_atomic;
-  bool is_charged;
+  bool is_atomic = false;
+  bool is_charged = false;
 
   std::unique_ptr<VibrationalModel> vib_model;
 
