@@ -4,6 +4,7 @@ Uses only the Python standard library. Run after all five solver runs.
 The analytic check uses the solver's exported lnZ; it tests equilibrium,
 not the accuracy of the partition functions themselves.
 """
+import argparse
 import csv
 import json
 import math
@@ -78,7 +79,7 @@ def check(atom, model):
         values[T] = x
     print(f"{atom} {model}: {len(values)} points; max |dx|={worst_abs:.3e}, "
           f"log equilibrium defect={worst_log:.3e}, normalization={worst_norm:.3e}")
-    if model == "reference" and janaf_errors:
+    if janaf_errors:
         error, T = max(janaf_errors)
         print(f"  JANAF Kp: max relative difference at sampled temperatures "
               f"= {100*error:.4g}% (T={T:g} K); "
@@ -86,12 +87,24 @@ def check(atom, model):
     return values
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--anharmonic", action="store_true",
+                        help="also check the two N2 anharmonic runs")
+    args = parser.parse_args()
     for atom, models in (("N", ["ground_levels"]), ("O", ["ground_levels", "ground_terms"])):
         reference = check(atom, "reference")
         for model in models:
             reduced = check(atom, model)
             error, T = max((abs(reduced[t]-reference[t]), t) for t in reference)
             print(f"  {model} vs reference: max E_chi={100*error:.6g}% at {T:g} K")
+
+    if args.anharmonic:
+        for model in ("reference", "ground_levels"):
+            harmonic = check("N", model)
+            anharmonic = check("N", model + "_anharmonic")
+            delta, T = max((abs(anharmonic[t] - harmonic[t]), t) for t in harmonic)
+            print(f"  N2 anharmonic vs harmonic ({model}): "
+                  f"max E_chi={100*delta:.6g}% at {T:g} K")
 
 if __name__ == "__main__":
     main()
