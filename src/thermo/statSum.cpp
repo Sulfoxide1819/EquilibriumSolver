@@ -1,5 +1,6 @@
 #include <numbers>
 #include <cmath>
+#include <stdexcept>
 #include "thermo/statSum.hpp"
 #include "core/constants.hpp"
 #include "core/types.hpp"
@@ -35,9 +36,21 @@ double StatSum::electronic(const Component& comp, double T){
   return Z_el;
 }
 
-double StatSum::total(const Component& comp, double T) {
-  double exp_term = std::exp(comp.dissociation_energy / (K * T * NA));
-  double Z_total = translational(comp, T) * rotational(comp, T) * vibrational(comp, T) * electronic(comp, T) * exp_term;
-  return Z_total;
+double StatSum::log_total(const Component& comp, double T) {
+  if (!std::isfinite(T) || T <= 0)
+    throw std::invalid_argument("Temperature must be finite and positive");
+  double result = comp.dissociation_energy / (K * T * NA);
+  for (double z : {translational(comp, T), rotational(comp, T),
+                   vibrational(comp, T), electronic(comp, T)}) {
+    if (!std::isfinite(z) || z <= 0)
+      throw std::runtime_error("Invalid partition function for " + comp.name);
+    result += std::log(z);
+  }
+  if (!std::isfinite(result))
+    throw std::runtime_error("Invalid log partition function for " + comp.name);
+  return result;
 }
 
+double StatSum::total(const Component& comp, double T) {
+  return std::exp(log_total(comp, T));
+}
