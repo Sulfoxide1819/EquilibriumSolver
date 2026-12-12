@@ -248,7 +248,10 @@ std::vector<SolverResult> EquilibriumCalculator::calculate(const SolverParameter
     solver.set_options(params);
     
     Eigen::VectorXd initial_guess = Eigen::VectorXd::Zero(system.get_Ne() + 1);
-    if(!results.empty() && results.back().success && std::abs(prev_T - T) <= 1000) {
+    // Reuse a converged state only for a small relative temperature change.
+    // Keep the absolute cap as an additional safeguard at high temperatures.
+    if (!results.empty() && results.back().success && prev_T > 0.0 &&
+        std::abs(T - prev_T) <= std::min(1000.0, 0.1 * prev_T)) {
       initial_guess.head(system.get_Ne()) = results[(results.size() - 1)].chemical_potentials;
       initial_guess(system.get_Ne()) = results[(results.size() - 1)].log_total_density;
     } else {
