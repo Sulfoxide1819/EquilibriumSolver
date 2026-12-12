@@ -1,0 +1,16 @@
+{
+  "components": [
+    "O",
+    "O2"
+  ],
+  "temperature": "1500:8000:100",
+  "pressure": 101325,
+  "initial_mole_fractions": [
+    0,
+    1
+  ],
+  "electronic_levels": {
+    "O": 3,
+    "O2": 1
+  }
+}
