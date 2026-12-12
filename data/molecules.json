@@ -30,7 +30,7 @@
       },
       {
         "state": "^2P_3/2",
-        "T_i": 28239.306,
+        "T_i": 28839.306,
         "p_i": 4
       }
     ],
@@ -144,7 +144,7 @@
   },
   "NO": {
     "molar_mass": 30.0061e-3,
-    "dissociation_energy": 6.38191e5,
+    "dissociation_energy": 626840,
     "vibrational_freq": [1.904405e5],
     "rotational_const": 170.427,
     "symmetry_factor": 1,
