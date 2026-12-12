@@ -119,9 +119,12 @@ SolverResult NewtonSolver::solve(const EquilibriumSystem& system,
       res.err_msg = "Non-finite Newton step";
       break;
     }
-    dx(n - 1) = std::clamp(dx(n - 1), -2.0, 2.0);
+    // Limit the last coordinate's displacement by scaling the entire
+    // Newton direction, not by clipping a single coordinate.
+    // This preserves the descent direction for the residual merit function.
     bool accepted = false;
-    double lambda = 1.0;
+    double lambda = std::abs(dx(n - 1)) > 2.0
+                  ? 2.0 / std::abs(dx(n - 1)) : 1.0;
     for (size_t i = 0; i < 80; ++i, lambda *= 0.5) {
       const Eigen::VectorXd trial = x - lambda * dx;
       if (!trial.allFinite()) continue;
