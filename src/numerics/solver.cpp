@@ -119,12 +119,9 @@ SolverResult NewtonSolver::solve(const EquilibriumSystem& system,
       res.err_msg = "Non-finite Newton step";
       break;
     }
-    // Limit the last coordinate's displacement by scaling the entire
-    // Newton direction, not by clipping a single coordinate.
-    // This preserves the descent direction for the residual merit function.
+    dx(n - 1) = std::clamp(dx(n - 1), -2.0, 2.0);
     bool accepted = false;
-    double lambda = std::abs(dx(n - 1)) > 2.0
-                  ? 2.0 / std::abs(dx(n - 1)) : 1.0;
+    double lambda = 1.0;
     for (size_t i = 0; i < 80; ++i, lambda *= 0.5) {
       const Eigen::VectorXd trial = x - lambda * dx;
       if (!trial.allFinite()) continue;
@@ -248,10 +245,9 @@ std::vector<SolverResult> EquilibriumCalculator::calculate(const SolverParameter
     solver.set_options(params);
     
     Eigen::VectorXd initial_guess = Eigen::VectorXd::Zero(system.get_Ne() + 1);
-    // Reuse a converged state only for a small relative temperature change.
-    // Keep the absolute cap as an additional safeguard at high temperatures.
+    // Continue only from a converged state less than 200 K away.
     if (!results.empty() && results.back().success && prev_T > 0.0 &&
-        std::abs(T - prev_T) <= std::min(1000.0, 0.1 * prev_T)) {
+        std::abs(T - prev_T) < 200.0) {
       initial_guess.head(system.get_Ne()) = results[(results.size() - 1)].chemical_potentials;
       initial_guess(system.get_Ne()) = results[(results.size() - 1)].log_total_density;
     } else {
