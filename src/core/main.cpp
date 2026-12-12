@@ -3,6 +3,7 @@
 #include <vector>
 #include <iomanip>
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <filesystem>
 #include <Eigen/Dense>
@@ -28,6 +29,35 @@ int main(int argc, char* argv[]) {
 
     ifstream f("../data/molecules.json");
     nlohmann::json data = nlohmann::json::parse(f);
+    // Optional experiment: use the existing quadratic anharmonic oscillator
+    // for a neutral diatomic species, without changing the database on disk.
+    // The configuration coefficient is in cm^-1; molecular data use m^-1.
+    if (config.contains("vibrational_anharmonicity_cm1")) {
+      const auto& overrides = config.at("vibrational_anharmonicity_cm1");
+      if (!overrides.is_object())
+        throw runtime_error("'vibrational_anharmonicity_cm1' must be an object");
+      for (const auto& entry : overrides.items()) {
+        const auto it = std::find_if(components.begin(), components.end(),
+          [&](const Component& comp) { return comp.name == entry.key(); });
+        if (it == components.end() || !data.contains(entry.key()))
+          throw runtime_error("Unknown component in vibrational override: " + entry.key());
+        auto& species = data.at(entry.key());
+        const auto& frequencies = species.at("vibrational_freq");
+        if (species.at("is_atomic").get<bool>() || !frequencies.is_array() ||
+            frequencies.size() != 1 || species.at("dissociation_energy").get<double>() <= 0)
+          throw runtime_error("Anharmonic override requires a neutral diatomic model: " + entry.key());
+        if (!entry.value().is_number())
+          throw runtime_error("Anharmonicity coefficient must be numeric: " + entry.key());
+        const double wx = entry.value().get<double>() * 100.0;
+        const double omega = frequencies.at(0).get<double>();
+        // Existing oscillator sums v=0..39. Require increasing energies
+        // throughout that range, so no decreasing branch can be sampled.
+        if (!std::isfinite(wx) || wx <= 0 || !std::isfinite(omega) ||
+            omega <= 78.0 * wx)
+          throw runtime_error("Invalid anharmonic coefficient for current v cutoff: " + entry.key());
+        species["anharmonic_constants_2"] = nlohmann::json::array({wx});
+      }
+    }
     for(auto& comp : components){
         MixtureBuild::pull_properties(data, comp);
     }
